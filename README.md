@@ -8,10 +8,10 @@ Python 3.11+, an initialized Aven database on the current schema (tested with Av
 
 ## Save your database and workspace
 
-Create `${XDG_CONFIG_HOME:-$HOME/.config}/aven-issue-bridge/config.toml` with your usual settings:
+Run `aven doctor` and note the **database path** and **active workspace**. Create `${XDG_CONFIG_HOME:-$HOME/.config}/aven-issue-bridge/config.toml` and replace both example values with your database path and workspace key:
 
 ```toml
-db = "~/.local/state/aven/db-taskwarrior.sqlite"
+db = "/path/to/aven/db.sqlite"
 workspace = "my-workspace"
 ```
 
