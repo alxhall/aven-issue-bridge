@@ -4,7 +4,7 @@ import shutil
 import unittest
 from unittest.mock import patch
 
-from bridge import Issue, main
+from bridge import AzureComment, Issue, main
 from test_azure import BASE, ORG_ID, PROFILE, PROJECT_ID
 from test_apply import ticket
 from test_aven_bridge import AvenFixture
@@ -41,19 +41,22 @@ class SelectiveApply(AvenFixture, unittest.TestCase):
         self.assertIn("Selected 3 task changes:", output)
         self.assertEqual(self.ids(), {"1", "2", "3"})
 
-    def test_herdr_azure_profile_can_select_all_explicitly(self):
-        items = tuple(
-            Issue(f"azure:dev.azure.com:{ORG_ID}:{n}", f"{BASE}/{PROJECT_ID}/_workitems/edit/{n}",
-                  f"Item {n}", "Active")
-            for n in (41, 42)
-        )
-        entries = iter(("p", "1", "all"))
+    def test_azure_profile_imports_comments_only_for_selected_items(self):
+        items = []
+        for n in (41, 42):
+            identity = f"azure:dev.azure.com:{ORG_ID}:{n}"
+            url = f"{BASE}/{PROJECT_ID}/_workitems/edit/{n}"
+            comment = AzureComment(7, url, "Example Author", "2025-02-01T10:20:30Z", f"Note {n}", identity)
+            items.append(Issue(identity, url, f"Item {n}", "Active", replies=(comment,)))
+        entries = iter(("p", "1", "2"))
         args = ["interactive", "--db", str(self.db), "--workspace", "sandbox"]
         with patch("bridge.load_config", return_value={"profiles": {"ncm": PROFILE}}), \
                 patch("bridge.AzureBoards.fetch", return_value=items), contextlib.redirect_stdout(io.StringIO()) as output:
             self.assertEqual(main(args, ask=lambda _: next(entries), confirm=lambda _: True), 0)
-        self.assertIn("Selected 2 task changes:", output.getvalue())
-        self.assertEqual(self.ids(), {"41", "42"})
+        self.assertIn("Selected 1 task change", output.getvalue())
+        self.assertEqual(self.ids(), {"42"})
+        (task,) = self.aven.inventory()
+        self.assertEqual(task.discussion_markers, {items[1].replies[0].marker})
 
     def test_skipped_rows_and_bad_input_never_apply(self):
         self.cli("delete", self.add(2))

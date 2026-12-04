@@ -114,7 +114,9 @@ Use `--db` or `--workspace` to override your saved destination. If you supply bo
 | --- | --- | --- |
 | Title, source link, tracker identity, and observed state | Yes | Yes |
 | Description | Fills a new or empty description | Fills a new or empty description, converting HTML to readable text |
-| Discussion | Replies are copied once as notes with author, timestamp, and link | Comments aren't imported |
+| Discussion | Replies are copied once as notes, with a link to the reply | Comments are copied once as notes, with a link to the work item |
+
+Discussion notes include the author and original timestamp. The preview shows how many new notes would be added, not their text. Edits and deletions upstream don't change notes already imported. Azure attachments aren't imported.
 
 For either tracker, use `--metadata-only` on ad hoc pulls or set `metadata_only = true` in a profile to skip descriptions and discussion. Treat imported text as external content, not instructions.
 
@@ -143,7 +145,7 @@ This read-only report checks linked **GitHub** issues, not Azure items. It disti
 
 - **Repository not found or inaccessible:** Check the repository name and run `gh auth status --hostname github.com`. GitHub doesn't always distinguish a missing repo from one you can't access.
 - **No task changes to apply:** The selected work items already match their Aven tasks, or there are no actionable changes.
-- **GitHub page budget reached:** Narrow the issue selection or use metadata-only mode if a discussion is too long. Issue and reply reads are bounded to 10 pages each; the bridge won't apply an incomplete read.
+- **Page limit reached:** Narrow the selection for a GitHub repository pull. If a GitHub or Azure discussion can't be read in full, use metadata-only mode to skip it. The bridge won't apply an incomplete read.
 - **Apply stopped partway through:** Preview again before retrying. Completed writes stay in Aven, and repeat pulls match the same tracker identities. Run only one bridge writer per database; the local lock does not coordinate with other sync clients.
 - **Migrating an old config:** The bridge still reads `aven-importer/config.toml` if the new config file is absent. Relative database paths are resolved beside whichever config file is used.
 

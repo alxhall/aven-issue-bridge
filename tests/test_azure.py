@@ -54,12 +54,12 @@ class AzureURLReads(unittest.TestCase):
         row["fields"]["System.Description"] = "<p>A description from Azure</p>"
         for options in ([], ["--metadata-only"]):
             with self.subTest(options=options), patch("bridge.Aven") as aven, patch(
-                "bridge.run", side_effect=map(json.dumps, single_responses(row)),
+                "bridge.run", side_effect=map(json.dumps, single_responses(row) + ([] if options else [comment_page()])),
             ) as run, contextlib.redirect_stdout(io.StringIO()) as output:
                 aven.return_value.inventory.return_value = []
                 self.assertEqual(main([*self.args(WORK_ITEM_URL + "/"), *options],
                                       confirm=lambda _: self.fail("not an apply")), 0)
-            self.assertEqual(run.call_count, 3)
+            self.assertEqual(run.call_count, 3 if options else 4)
             paths = [call.args[call.args.index("--url") + 1] for call in run.call_args_list]
             self.assertTrue(all(call.args[call.args.index("--method") + 1] == "get"
                                 for call in run.call_args_list))
@@ -102,16 +102,71 @@ class AzureURLReads(unittest.TestCase):
             aven.return_value.inventory.assert_not_called()
 
 
+def comment(id_, text="<p>New &amp; useful</p>", **overrides):
+    return {"workItemId": 42, "commentId": id_, "text": text, "format": "html",
+            "createdBy": {"displayName": "Example Author"}, "createdDate": "2025-02-01T10:20:30.123Z",
+            "isDeleted": False, **overrides}
+
+
+def comment_page(*comments, **fields):
+    return {"count": len(comments), "comments": list(comments), **fields}
+
+
+class AzureDiscussionReads(unittest.TestCase):
+    def test_reads_paged_comments_from_the_verified_work_item(self):
+        pages = [comment_page(comment(7), nextPage="https://untrusted.example/", continuationToken="a&b+%"),
+                 comment_page(comment(7), comment(8, isDeleted=True),
+                              comment(9, "raw", renderedText="<div>First<br>Second</div><script>hidden</script>"))]
+        with patch("bridge.run", side_effect=map(json.dumps, responses() + pages)) as run:
+            (item,) = source().fetch()
+        self.assertEqual([reply.id for reply in item.replies], [7, 9])
+        note = item.replies[0].note()
+        self.assertIn("Example Author on 2025-02-01T10:20:30.123Z", note)
+        self.assertIn(f"Source: {CANONICAL_URL}", note)
+        self.assertIn("> New & useful", note)
+        self.assertIn("> First\n> Second", item.replies[1].note())
+        self.assertNotIn("hidden", item.replies[1].note())
+        paths = [call.args[call.args.index("--url") + 1] for call in run.call_args_list[4:]]
+        self.assertEqual(len(paths), 2)
+        self.assertTrue(all(path.startswith(f"{BASE}/{PROJECT_ID}/_apis/wit/workItems/42/comments?")
+                            for path in paths))
+        self.assertIn("api-version=7.1-preview.4", paths[0])
+        self.assertIn("continuationToken=a%26b%2B%25", paths[1])
+        self.assertTrue(all(call.args[call.args.index("--method") + 1] == "get"
+                            for call in run.call_args_list[4:]))
+
+    def test_rejects_bad_comment_pages_and_incomplete_reads(self):
+        first = comment_page(comment(7), continuationToken="next")
+        for pages in ([comment_page(comment(7, workItemId=43))],
+                      [comment_page(comment(7, createdDate="2025-02-01\n10:20:30Z"))],
+                      [comment_page(continuationToken="\ud800")],
+                      [{"comments": []}], [comment_page(nextPage="https://example.test")],
+                      [first, first], [first, comment_page(comment(7, "changed"))],
+                      [comment_page(continuationToken=str(i)) for i in range(10)]):
+            with self.subTest(pages=pages), patch("bridge.run", side_effect=map(json.dumps, responses() + pages)):
+                with self.assertRaisesRegex(BridgeError, "[Cc]omment"):
+                    source().fetch()
+
+    def test_incomplete_url_preview_does_not_confirm_or_plan_changes(self):
+        args = ["pull", "--issue", WORK_ITEM_URL, "--project", "first",
+                "--db", "unused", "--workspace", "sandbox", "--apply"]
+        with patch("bridge.Aven") as aven, patch("bridge.run", side_effect=map(
+            json.dumps, single_responses() + [comment_page(comment(7, workItemId=99))],
+        )), contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(main(args, confirm=lambda _: self.fail("incomplete read")), 1)
+        aven.return_value.inventory.assert_not_called()
+
+
 class AzureReads(unittest.TestCase):
     def test_uses_bounded_read_endpoints_with_exact_batch(self):
-        with patch("bridge.run", side_effect=map(json.dumps, responses())) as run:
+        with patch("bridge.run", side_effect=map(json.dumps, responses() + [comment_page()])) as run:
             (item,) = source().fetch()
         self.assertEqual(item.identity, f"azure:dev.azure.com:{ORG_ID}:42")
         self.assertEqual(item.state, "Ready")
         self.assertEqual(item.url, f"{BASE}/{PROJECT_ID}/_workitems/edit/42")
         self.assertIsNone(item.description)
         self.assertEqual(item.replies, ())
-        self.assertEqual(run.call_count, 4)
+        self.assertEqual(run.call_count, 5)
         commands = [call.args for call in run.call_args_list]
         self.assertTrue(all(c[:2] == ("az", "rest") for c in commands))
         for command in commands[:3]:
@@ -133,11 +188,11 @@ class AzureReads(unittest.TestCase):
         )
         for metadata_only in (False, True):
             with self.subTest(metadata_only=metadata_only), patch(
-                "bridge.run", side_effect=map(json.dumps, responses(result=data)),
+                "bridge.run", side_effect=map(json.dumps, responses(result=data) + ([] if metadata_only else [comment_page()])),
             ) as run:
-                (item,) = (source(metadata_only=True) if metadata_only else source()).fetch()
-            self.assertEqual(run.call_count, 4)
-            args = run.call_args.args
+                (item,) = source(metadata_only=metadata_only).fetch()
+            self.assertEqual(run.call_count, 4 if metadata_only else 5)
+            args = run.call_args_list[3].args
             fields = json.loads(args[args.index("--body") + 1])["fields"]
             self.assertEqual("System.Description" in fields, not metadata_only)
             self.assertEqual(item.description, None if metadata_only else
@@ -147,7 +202,7 @@ class AzureReads(unittest.TestCase):
         for value in (None, "<p>&nbsp;<br></p>", 42):
             data = batch()
             data["value"][0]["fields"]["System.Description"] = value
-            with self.subTest(value=value), patch("bridge.run", side_effect=map(json.dumps, responses(result=data))):
+            with self.subTest(value=value), patch("bridge.run", side_effect=map(json.dumps, responses(result=data) + [comment_page()])):
                 if type(value) is int:
                     with self.assertRaisesRegex(BridgeError, "description"):
                         source().fetch()
@@ -187,7 +242,8 @@ class AzureReads(unittest.TestCase):
     def test_organization_identity_namespaces_numeric_ids(self):
         another_org = "d51918d5-993b-4efb-a272-46f14790017a"
         with patch("bridge.run", side_effect=map(json.dumps, responses() + responses(org=another_org))):
-            first, second = source().fetch()[0], source().fetch()[0]
+            reader = source(metadata_only=True)
+            first, second = reader.fetch()[0], reader.fetch()[0]
         self.assertNotEqual(first.identity, second.identity)
 
     def test_invalid_profile_and_failure_do_not_fall_back(self):
@@ -209,13 +265,44 @@ class AzureReads(unittest.TestCase):
 
 @unittest.skipUnless(shutil.which("aven"), "requires the Aven CLI")
 class AzureApply(AvenFixture, unittest.TestCase):
+    def test_comments_are_previewed_then_appended_once_across_pull_modes(self):
+        route = ["--db", str(self.db), "--workspace", "sandbox"]
+        url = ["pull", "--issue", WORK_ITEM_URL, "--project", "first", *route]
+        import bridge
+        original = bridge.run
+        first_pull = single_responses() + [comment_page(comment(7))]
+        subsequent_pull = responses() + [comment_page(comment(7, "Edited upstream"), comment(8, "Follow-up"))]
+        upstream = iter(map(json.dumps, first_pull * 2 + subsequent_pull + first_pull))
+
+        def run(program, *args, **kwargs):
+            return next(upstream) if program == "az" else original(program, *args, **kwargs)
+
+        with patch("bridge.load_config", return_value={"profiles": {"azure": PROFILE}}), \
+                patch("bridge.run", side_effect=run), contextlib.redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(main([*url, "--apply"], confirm=lambda _: False), 0)
+            self.assertEqual(self.aven.inventory(), [])
+            self.assertIn("append 1 Azure comment", output.getvalue())
+            self.assertNotIn("New & useful", output.getvalue())
+            self.assertEqual(main([*url, "--apply"], confirm=lambda _: True), 0)
+            (task,) = self.aven.inventory()
+            self.cli("note", task.id, "Local handoff")
+            self.assertEqual(main(["pull", "--profile", "azure", "--apply", *route], confirm=lambda _: True), 0)
+            self.assertEqual(main([*url, "--apply"], confirm=lambda _: self.fail("no changes")), 0)
+        notes = json.loads(self.cli("show", task.id, "--full", "--json"))["notes"]
+        self.assertEqual(len(notes), 3)
+        bodies = "\n".join(note["body"] for note in notes)
+        self.assertIn("New & useful", bodies)
+        self.assertIn("Local handoff", bodies)
+        self.assertIn("Follow-up", bodies)
+        self.assertNotIn("Edited upstream", bodies)
+
     def test_url_menu_matches_saved_query_task_and_can_backfill_description(self):
         route = ["--db", str(self.db), "--workspace", "sandbox"]
         row = batch()["value"][0]
         row["fields"]["System.Description"] = "<p>Context from Azure</p>"
         import bridge
         original = bridge.run
-        upstream = iter(map(json.dumps, responses() + single_responses(row)))
+        upstream = iter(map(json.dumps, responses() + [comment_page()] + single_responses(row) + [comment_page()]))
 
         def run(program, *args, **kwargs):
             return next(upstream) if program == "az" else original(program, *args, **kwargs)
@@ -248,9 +335,10 @@ class AzureApply(AvenFixture, unittest.TestCase):
         backfill["value"][0]["fields"]["System.Description"] = "<p>Context from Azure</p>"
         latest = batch("Completed")
         latest["value"][0]["fields"]["System.Description"] = "<p>Updated upstream</p>"
-        replies = responses() + responses(result=backfill) + responses(result=latest) + responses({
-            "queryType": "flat", "queryResultType": "workItem", "workItems": [],
-        })[:3]
+        replies = [*responses(), comment_page(), *responses(result=backfill), comment_page(),
+                   *responses(result=latest), comment_page(), *responses({
+                       "queryType": "flat", "queryResultType": "workItem", "workItems": [],
+                   })[:3]]
         # Only Azure upstream calls are stubbed; the local database is real.
         import bridge
         original = bridge.run

@@ -21,7 +21,7 @@ from urllib.parse import quote, unquote
 
 IDENTITY = "tracker.identity"
 EMPTY_DESCRIPTION_HASH = hashlib.sha256(b"").hexdigest()
-REPLY_MARKER = re.compile(r"GitHub reply snapshot \[github\.com:([1-9][0-9]*)\]")
+DISCUSSION_PREFIXES = ("GitHub reply snapshot [", "Azure comment snapshot [")
 
 
 class BridgeError(Exception):
@@ -94,7 +94,7 @@ class LocalTask:
     deleted: bool
     metadata: dict[str, str]
     description_empty: bool
-    reply_ids: frozenset[str]
+    discussion_markers: frozenset[str]
 
 
 @dataclass(frozen=True)
@@ -235,10 +235,10 @@ class Aven:
                 or any(not isinstance(note, dict) or not isinstance(note.get("body"), str)
                        for note in notes)):
             raise BridgeError("Unsupported Aven description or notes.")
-        reply_ids = frozenset(match[1] for note in notes
-                              if (match := REPLY_MARKER.fullmatch(note["body"].partition("\n")[0])))
+        discussion_markers = frozenset(line for note in notes
+                                       if (line := note["body"].partition("\n")[0]).startswith(DISCUSSION_PREFIXES))
         return LocalTask(id_, task["ref"], task.get("project"), task["deleted"], meta,
-                         description == "", reply_ids)
+                         description == "", discussion_markers)
 
     def created_task_id(self, output, issue_identity):
         match = re.match(r"created ([A-Z0-9]+-[A-Z0-9]+)(?:\s|$)", output)
@@ -306,9 +306,13 @@ class Reply:
     created_at: str
     body: str
 
+    @property
+    def marker(self):
+        return f"GitHub reply snapshot [github.com:{self.id}]"
+
     def note(self):
         quote = "\n".join(f"> {line}" for line in self.body.split("\n"))
-        return (f"GitHub reply snapshot [github.com:{self.id}]\n"
+        return (f"{self.marker}\n"
                 f"External discussion by {self.author} on {self.created_at}\n"
                 f"Source: {self.url}\n\n{quote}")
 
@@ -504,7 +508,7 @@ def azure_guid(value):
             and value != "00000000-0000-0000-0000-000000000000")
 
 
-class AzureDescription(HTMLParser):
+class AzureHTMLText(HTMLParser):
     paragraphs = frozenset({"p", "div", "section", "blockquote", "pre", "ul", "ol",
                             "h1", "h2", "h3", "h4", "h5", "h6"})
     hidden = frozenset({"script", "style", "template", "iframe", "object", "head"})
@@ -549,18 +553,64 @@ class AzureDescription(HTMLParser):
         return re.sub(r"\n{3,}", "\n\n", "\n".join("" if line == "-" else line for line in lines)).strip()
 
 
-def azure_description(value):
+def azure_html_text(value, field):
     if value is None:
         return None
     if not isinstance(value, str):
-        raise BridgeError("Azure Boards returned an invalid description.")
-    parser = AzureDescription()
+        raise BridgeError(f"Azure Boards returned an invalid {field}.")
+    parser = AzureHTMLText()
     try:
         parser.feed(value)
         parser.close()
     except (ValueError, AssertionError) as exc:
-        raise BridgeError("Could not read the Azure Boards description markup.") from exc
+        raise BridgeError(f"Could not read the Azure Boards {field} markup.") from exc
     return parser.text() or None
+
+
+@dataclass(frozen=True)
+class AzureComment(Reply):
+    item_identity: str
+
+    @property
+    def marker(self):
+        return f"Azure comment snapshot [{self.item_identity}:{self.id}]"
+
+    @classmethod
+    def from_azure(cls, row, issue, item_id):
+        if (not isinstance(row, dict) or type(row.get("workItemId")) is not int
+                or row["workItemId"] != item_id or type(row.get("isDeleted", False)) is not bool):
+            raise BridgeError("Azure Boards returned an invalid comment or a comment for a different work item.")
+        if row.get("isDeleted"):
+            return None
+        # Microsoft's list example uses commentId; the Comment schema calls it id.
+        id_ = row.get("commentId", row.get("id"))
+        if (type(id_) is not int or id_ <= 0 or any(type(row[key]) is not int or row[key] != id_
+                                                  for key in ("commentId", "id") if key in row)):
+            raise BridgeError("Azure Boards returned an invalid comment ID.")
+        created_at = row.get("createdDate")
+        try:
+            if (not isinstance(created_at, str) or not re.fullmatch(
+                    r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}"
+                    r"(?:\.[0-9]+)?(?:Z|[+-][0-9]{2}:[0-9]{2})", created_at)):
+                raise ValueError()
+            datetime.fromisoformat(created_at)
+        except ValueError as exc:
+            raise BridgeError("Azure Boards returned an invalid comment timestamp.") from exc
+        user = row.get("createdBy")
+        author = user.get("displayName") if isinstance(user, dict) else None
+        if not config_string(author):
+            raise BridgeError("Azure Boards returned an invalid comment author.")
+        rendered, raw = row.get("renderedText"), row.get("text")
+        if isinstance(rendered, str) and rendered.strip():
+            body = azure_html_text(rendered, "comment")
+        elif isinstance(raw, str) and (rendered is None or isinstance(rendered, str)):
+            body = external_text(raw).strip() if row.get("format") == "markdown" else azure_html_text(raw, "comment")
+        else:
+            raise BridgeError("Azure Boards returned invalid comment content.")
+        # Don't carry over raw HTML or Markdown embeds into a rendered Aven note.
+        body = re.sub(r"[\\\[<]", lambda match: "\\" + match[0], body or "(No readable text.)")
+        # Azure documents a work-item browser link, not a per-comment browser URL.
+        return cls(id_, issue.url, display(author).strip(), created_at, body, issue.identity)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -634,9 +684,36 @@ class AzureSource:
         if (not config_string(url) or display(url) != url or "?" in url or "#" in url
                 or unquote(url).removesuffix("/").casefold() not in expected):
             raise BridgeError("Azure Boards returned an unexpected work item browser link.")
-        description = None if self.metadata_only else azure_description(fields.get("System.Description"))
+        description = None if self.metadata_only else azure_html_text(fields.get("System.Description"), "description")
         return Issue(f"azure:dev.azure.com:{org_id}:{item_id}", url, display(title).strip(), state,
                      description=description)
+
+    def with_comments(self, issue, project_id, item_id):
+        if self.metadata_only:
+            return issue
+        path = (f"/{project_id}/_apis/wit/workItems/{item_id}/comments?api-version=7.1-preview.4"
+                f"&$top={PAGE_SIZE}&includeDeleted=false&$expand=renderedText")
+        continuation, seen_tokens, comments = "", set(), {}
+        for _ in range(COMMENT_PAGE_BUDGET):
+            page = self.read(path + continuation, operation="read work item comments")
+            rows, count = page.get("comments"), page.get("count")
+            if not isinstance(rows, list) or type(count) is not int or count != len(rows) or count > PAGE_SIZE:
+                raise BridgeError("Azure Boards returned an invalid comment page.")
+            for row in rows:
+                comment = AzureComment.from_azure(row, issue, item_id)
+                if comment is not None and comments.setdefault(comment.id, comment) != comment:
+                    raise BridgeError("An Azure comment changed during pagination; retry the pull.")
+            token = page.get("continuationToken")
+            if token is None or token == "":
+                if page.get("nextPage"):
+                    raise BridgeError("Azure Boards omitted a comment continuation token.")
+                return replace(issue, replies=tuple(comments.values()))
+            if (not config_string(token) or display(token) != token or len(token) > 4096
+                    or token in seen_tokens):
+                raise BridgeError("Azure Boards returned an invalid or repeated comment continuation token.")
+            seen_tokens.add(token)
+            continuation = "&continuationToken=" + quote(token, safe="")
+        raise BridgeError(f"Azure comment page budget exhausted for {issue.url}. Use metadata-only mode to skip comments.")
 
 
 @dataclass(frozen=True)
@@ -682,7 +759,7 @@ class AzureBoards(AzureSource):
             items[item_id] = self.work_item(row, item_id, org_id, project_id, project_name)
         if len(items) != len(ids):
             raise BridgeError("Azure Boards returned an incomplete work item batch.")
-        return tuple(items[item_id] for item_id in ids)
+        return tuple(self.with_comments(items[item_id], project_id, item_id) for item_id in ids)
 
     def query_ids(self, rows):
         if not isinstance(rows, list) or len(rows) > self.limit:
@@ -709,7 +786,8 @@ class AzureWorkItem(AzureSource):
         fields = ",".join(self.item_fields())
         row = self.read(f"/{project_id}/_apis/wit/workitems/{self.item_id}?api-version=7.1&fields={fields}",
                         operation="read the selected work item")
-        return (self.work_item(row, self.item_id, org_id, project_id, project_name),)
+        issue = self.work_item(row, self.item_id, org_id, project_id, project_name)
+        return (self.with_comments(issue, project_id, self.item_id),)
 
 
 def single_issue_source(url, *, metadata_only=False):
@@ -755,7 +833,7 @@ def plan_pull(aven, issues):
         else:
             task = matches[0]
             description = issue.description if task.description_empty else None
-            replies = tuple(reply for reply in issue.replies if str(reply.id) not in task.reply_ids)
+            replies = tuple(reply for reply in issue.replies if reply.marker not in task.discussion_markers)
             if any(task.metadata.get(k) != v for k, v in issue.metadata.items()):
                 kind = "refresh"
             else:
@@ -776,8 +854,12 @@ def format_action(action):
     if action.description:
         content.append("fill description")
     if action.replies:
-        noun = "reply" if len(action.replies) == 1 else "replies"
-        content.append(f"append {len(action.replies)} GitHub {noun}")
+        count = len(action.replies)
+        if isinstance(action.replies[0], AzureComment):
+            label = "Azure comment" if count == 1 else "Azure comments"
+        else:
+            label = "GitHub reply" if count == 1 else "GitHub replies"
+        content.append(f"append {count} {label}")
     changes = f" ({'; '.join(content)})" if content else ""
     title = action.issue.new_task_title if action.kind == "create" else action.issue.title
     return f"{action.kind}: {display(title)} [{action.issue.url}]{suffix}{changes}"
@@ -791,7 +873,7 @@ def preview(aven, project, source, actions, *, numbered=False):
     if source.metadata_only:
         content_mode = "metadata only"
     elif isinstance(source, AzureSource):
-        content_mode = "work item descriptions"
+        content_mode = "work item descriptions and comments"
     print(f"Content: {content_mode}")
     if not actions:
         print("No matching issues.")
@@ -1023,7 +1105,8 @@ def interactive(aven, ask, confirm):
 
 
 def ask_metadata_only(ask, *, azure=False):
-    prompt = "Include the Azure work item description? [Y/n] " if azure else "Include GitHub descriptions and replies? [Y/n] "
+    prompt = ("Include Azure work item descriptions and comments? [Y/n] " if azure
+              else "Include GitHub descriptions and replies? [Y/n] ")
     content = ask(prompt).strip().lower()
     if content not in ("", "y", "yes", "n", "no"):
         raise BridgeError("Enter y or n for the discussion import.")
@@ -1184,7 +1267,7 @@ def parser():
     pull_command.add_argument("--all-issues", action="store_true", help="No label or assignee filter")
     pull_command.add_argument("--state", choices=("open", "closed", "all"), help="Issue state (default: open)")
     pull_command.add_argument("--limit", type=int, help="Maximum issues (1–100)")
-    pull_command.add_argument("--metadata-only", action="store_true", help="Skip descriptions and replies")
+    pull_command.add_argument("--metadata-only", action="store_true", help="Skip descriptions and discussion")
     pull_command.add_argument("--apply", action="store_true", help="Apply after preview and terminal confirmation")
     pull_command.add_argument("--select", action="store_true", help="Choose which previewed items to apply (requires --apply)")
     status_command = command.add_parser("status", parents=[route], help="Read upstream status for linked issues")
