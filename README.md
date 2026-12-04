@@ -14,7 +14,7 @@ My team still tracks the shared work in GitHub or Azure Boards. I pull only the 
 - **GitHub:** GitHub CLI (`gh`), signed in with read access to the source repository's issues.
 - **Azure Boards:** Azure CLI (`az`), signed in with read access to the Azure DevOps Services project and saved query or work item. The bridge uses `az rest`, so the `azure-devops` extension is not required.
 
-Install only the tracker CLI you use. No extra Python packages or Herdr integration are required.
+Install only the tracker CLI you use. No extra Python packages are required.
 
 ## Install the command (optional)
 
@@ -66,7 +66,7 @@ limit = 10
 metadata_only = false
 ```
 
-Replace `website` with your existing Aven project key. You can set a `label`, an `assignee`, or both; use `all_issues = true` instead to omit both filters. Run `aven-issue-bridge pull --profile website-mine` to preview, or add `--apply` to preview and confirm. In the Herdr menu, select `p` and choose the profile. Profile pulls accept route overrides but cannot be combined with ad hoc pull settings.
+Replace `website` with your existing Aven project key. You can set a `label`, an `assignee`, or both; use `all_issues = true` instead to omit both filters. Run `aven-issue-bridge pull --profile website-mine` to preview, or add `--apply` to preview and confirm. In [interactive mode](#interactive-mode), press `p` to choose a profile. With `pull --profile`, you can override `--db` or `--workspace`; use the profile itself to set the source, project, and filters.
 
 ### Pull a saved Azure Boards query
 
@@ -82,7 +82,7 @@ project = "your-aven-project"
 limit = 10
 ```
 
-Replace the example query ID with the UUID at the end of the saved query URL. `azure_project` is the Azure project name or ID; `project` is the existing Aven destination key. Run `aven-issue-bridge pull --profile azure-board` to preview, or add `--apply` to confirm. In Herdr, use `p` to select the profile.
+Replace the example query ID with the UUID at the end of the saved query URL. `azure_project` is the Azure project name or ID; `project` is the existing Aven destination key. Run `aven-issue-bridge pull --profile azure-board` to preview, or add `--apply` to confirm. In [interactive mode](#interactive-mode), press `p` to choose the profile.
 
 Azure pulls include work item descriptions by default. The bridge converts Azure HTML to text and fills only new or empty Aven descriptions. It leaves existing text, local status, and notes alone and does not import Azure comments or attachments. Set `metadata_only = true` in an Azure profile to skip descriptions. Azure work items do not appear in the GitHub-only `status` report. GitHub profiles do not require Azure CLI.
 
@@ -119,7 +119,7 @@ aven-issue-bridge pull --db "$AVEN_DB" --workspace sandbox --project bridge-test
   --issue 'https://dev.azure.com/ORG/PROJECT/_workitems/edit/42'
 ```
 
-In Herdr, paste the URL at the source prompt. Both modes preview before confirmation and reuse the same content rules as their tracker’s normal pull. Add `--metadata-only` to skip content.
+In [interactive mode](#interactive-mode), paste the URL at the source prompt. Both modes preview before confirmation and reuse the same content rules as their tracker’s normal pull. Add `--metadata-only` to skip content.
 
 Choose the issue scope for repository pulls with one of these options:
 
@@ -139,19 +139,19 @@ Add `--apply` to the preview command to print the plan and ask for terminal conf
 
 By default the issue body fills only a new or empty Aven description, and each GitHub reply is copied once as an attributed note with its original timestamp and source link. Later pulls add new replies, but do not overwrite local descriptions or notes, or follow upstream edits or deletions to an imported reply. Treat imported Markdown as external content, not instructions. The preview shows planned description fills and reply counts, not discussion text. Use `--metadata-only` to skip this content. If a thread reaches the 10-page reply budget without a final short page, the bridge stops before writing; use a narrower selection or metadata-only mode.
 
-To apply only some of the previewed items, run `aven-issue-bridge pull --profile azure-board --apply --select`. Enter numbered rows such as `1,3` or type `all` for every actionable row. Press Enter to cancel. Review the selected changes, then confirm. The Herdr menu shows this picker when there is more than one actionable item.
+To apply only some of the previewed items, run `aven-issue-bridge pull --profile azure-board --apply --select`. Enter numbered rows such as `1,3` or type `all` for every actionable row. Press Enter to cancel. Review the selected changes, then confirm. The interactive menu shows this picker when there is more than one actionable item.
 
 If an apply stops partway through, preview again before retrying; completed writes are retained and reconciled by identity. Run one bridge writer per database. The local lock does not coordinate with other Aven clients or synced devices.
 
-## Run in Herdr
+## Interactive mode
 
-In an ordinary Herdr terminal pane, run the same standalone script in menu mode:
+To open the menu from any terminal, run:
 
 ```sh
 aven-issue-bridge interactive --db "$AVEN_DB" --workspace sandbox
 ```
 
-Choose an existing project or confirm creating one. Enter the repository, then select `[m]ine` (assigned to me), `[c]ustom` (label and/or assignee), or `[a]ll` (no label or assignee filter). Choose the state and result limit. Press Enter to include discussion or answer `n` for metadata only, then review the plan and confirm or cancel. Canceling the pull leaves tasks unchanged; a separately confirmed project creation is kept. No Herdr plugin or Pi agent is needed to run the menu.
+Choose an existing project or confirm creating one. Enter the repository, then select `[m]ine` (assigned to me), `[c]ustom` (label and/or assignee), or `[a]ll` (no label or assignee filter). Choose the state and result limit. Press Enter to include discussion or answer `n` for metadata only, then review the plan and confirm or cancel. Canceling the pull leaves tasks unchanged; a separately confirmed project creation is kept.
 
 ## Review upstream status
 
