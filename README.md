@@ -1,77 +1,73 @@
-# Aven issue bridge
+# Aven Issue Bridge
 
-Preview and selectively pull GitHub issues and Azure Boards work items into an Aven project.
+Bring selected GitHub issues and Azure Boards work items into Aven. Preview the changes, choose what to import, and confirm before anything is written.
 
 ## Why
 
 I use Aven to keep track of what I'm working on, leave handoffs, and build up context for my coding agents. I record what I've tried, what I decided, and what's next on the task itself. A fresh agent session can run `aven context` and pick up where I left off.
 
-My team still tracks the shared work in GitHub or Azure Boards. I pull only the issues I need and keep a link back to each one for quick reference. I don't want to clutter shared issues with my working notes or agent handoffs, so the bridge is one-way: it reads from the tracker and writes only to Aven after I confirm. There's no full sync or write-back.
+My team still tracks the shared work in GitHub or Azure Boards. I pull only the issues I need and keep a link back to each one. The bridge is one-way so my working notes and agent handoffs don't clutter the shared tracker. There is no full sync or write-back.
 
-## Prerequisites
+## Quick start
 
-- **Always:** Python 3.11+ (`python3` on your `PATH`) and Aven with an initialized database on the current schema (tested with Aven 0.1.56).
-- **GitHub:** GitHub CLI (`gh`), signed in with read access to the source repository's issues.
-- **Azure Boards:** Azure CLI (`az`), signed in with read access to the Azure DevOps Services project and saved query or work item. The bridge uses `az rest`, so the `azure-devops` extension is not required.
+You need Python 3.11+ and an initialized Aven database on the current schema (tested with Aven 0.1.56). Install and sign in to the CLI for the tracker you use:
 
-Install only the tracker CLI you use. No extra Python packages are required.
+| Tracker | CLI |
+| --- | --- |
+| GitHub | `gh` with read access to the repository's issues |
+| Azure Boards | `az` with read access to your Azure DevOps Services project, query, or work item. Sign in with `az login --allow-no-subscriptions`. No `azure-devops` extension is required. |
 
-## Install the command (optional)
-
-From the repository root, copy `bridge.py` to a directory on your `PATH` under the name `aven-issue-bridge`:
+**1. Install the command** from the repository root:
 
 ```sh
 mkdir -p "$HOME/.local/bin"
 install -m 755 ./bridge.py "$HOME/.local/bin/aven-issue-bridge"
-aven-issue-bridge --help
 ```
 
-If the command is not found, add `$HOME/.local/bin` to your `PATH`. Rerun the install command after updating the repository. The examples below use `aven-issue-bridge`. If you skip installation, substitute `./bridge.py` and run the commands from the repository root.
+If `~/.local/bin` isn't on your `PATH`, add it or run `./bridge.py` from the repository root in place of `aven-issue-bridge`. Rerun the install command to update the installed copy.
 
-## Configure your Aven destination (optional)
+**2. Set your Aven destination.** Run `aven doctor` to find the database path and active workspace key (the value in parentheses). Create `~/.config/aven-issue-bridge/config.toml`, using your own values:
 
-Save your database and workspace once so you don't have to pass `--db` and `--workspace` every time. The bridge looks for `~/.config/aven-issue-bridge/config.toml` automatically, regardless of where you run it. If you have set an absolute `XDG_CONFIG_HOME`, it uses that directory instead of `~/.config`.
-
-1. Run `aven doctor` and note the **database path** and **active workspace**. Use the workspace key shown in parentheses, not the display name.
-2. Create the config directory:
-
-   ```sh
-   mkdir -p "${XDG_CONFIG_HOME:-$HOME/.config}/aven-issue-bridge"
-   ```
-
-3. Open or create `config.toml` in that directory. Put these settings at the top of the file, before any `[profiles.*]` sections, and replace both example values:
-
-   ```toml
-   db = "/path/to/aven/db.sqlite"
-   workspace = "my-workspace"
-   ```
-
-4. Run `aven-issue-bridge project list` to check the destination without writing anything. Then try `aven-issue-bridge interactive` and choose a project.
-
-Use an absolute database path to avoid ambiguity. Relative database paths are resolved from the config file's directory. The route flags override saved values; ad hoc pulls can use both flags to run without a config file. Named profiles still need the file. Keep credentials out of it; the tracker CLIs handle sign-in.
-
-If the new file is absent, the bridge falls back to `aven-importer/config.toml` under the same config root. If both files exist, only the new one is used. To migrate, move the old config directory to `aven-issue-bridge` if that directory does not already exist.
-
-### Save a GitHub pull profile
-
-To reuse a GitHub repository and issue filters, add a named profile below the top-level settings in `config.toml`:
+```sh
+mkdir -p "${XDG_CONFIG_HOME:-$HOME/.config}/aven-issue-bridge"
+```
 
 ```toml
-[profiles.website-mine]
+db = "/path/to/aven/db.sqlite"
+workspace = "my-workspace"
+```
+
+If you use an absolute `XDG_CONFIG_HOME`, put the file under that directory instead of `~/.config`. Keep credentials out of the config; `gh` and `az` handle sign-in.
+
+**3. Start the interactive menu:**
+
+```sh
+aven-issue-bridge project list
+aven-issue-bridge interactive
+```
+
+`project list` shows the available Aven project keys without importing anything. In the menu, pick a destination project and enter a GitHub repository or an issue URL from either tracker. For Azure saved queries, use a profile as shown below. The menu shows a preview before asking what to apply.
+
+## Save a pull profile
+
+Profiles save a source and an Aven destination project. Add one or both examples **below** `db` and `workspace` in the same `config.toml`. Replace the placeholder values; `project` is always the **Aven project key**.
+
+### GitHub profile
+
+```toml
+[profiles.github-mine]
 provider = "github"
 repo = "OWNER/REPO"
-project = "website"
+project = "my-aven-project"
 assignee = "@me"
 state = "open"
 limit = 10
 metadata_only = false
 ```
 
-Replace `website` with your existing Aven project key. You can set a `label`, an `assignee`, or both; use `all_issues = true` instead to omit both filters. Run `aven-issue-bridge pull --profile website-mine` to preview, or add `--apply` to preview and confirm. In [interactive mode](#interactive-mode), press `p` to choose a profile. With `pull --profile`, you can override `--db` or `--workspace`; use the profile itself to set the source, project, and filters.
+`@me` uses your signed-in `gh` account. Use `label`, `assignee`, or both. To skip both filters, remove them and set `all_issues = true`. Set `state` to `open`, `closed`, or `all`.
 
-### Save an Azure Boards pull profile
-
-Azure profiles use Azure CLI with your Microsoft Entra sign-in (`az login --allow-no-subscriptions`). No token goes in the bridge config. Use a saved **Flat list of work items** in Azure DevOps Services, then add a profile:
+### Azure Boards profile
 
 ```toml
 [profiles.azure-board]
@@ -79,89 +75,78 @@ provider = "azure"
 organization = "your-organization"
 azure_project = "Your Azure Project"
 query_id = "00000000-0000-0000-0000-000000000001"
-project = "your-aven-project"
+project = "my-aven-project"
 limit = 10
 ```
 
-Replace the example query ID with the UUID at the end of the saved query URL. `azure_project` is the Azure project name or ID; `project` is the existing Aven destination key. Run `aven-issue-bridge pull --profile azure-board` to preview, or add `--apply` to confirm. In [interactive mode](#interactive-mode), press `p` to choose the profile.
+Use a saved **Flat list of work items** query and copy its UUID from the query URL. `azure_project` is the Azure project name or ID, not the Aven project key.
 
-Azure pulls include work item descriptions by default. The bridge converts Azure HTML to text and fills only new or empty Aven descriptions. It leaves existing text, local status, and notes alone and does not import Azure comments or attachments. Set `metadata_only = true` in an Azure profile to skip descriptions. Azure work items do not appear in the GitHub-only `status` report. GitHub profiles do not require Azure CLI.
+### Preview and apply
 
-## Try a disposable database
+```sh
+aven-issue-bridge pull --profile github-mine
+aven-issue-bridge pull --profile github-mine --apply
+aven-issue-bridge pull --profile github-mine --apply --select
+```
 
-Set `AVEN_DB` to the path of your Aven database. To try the bridge without touching your usual database, create a disposable one instead:
+Replace `github-mine` with any profile name, or press `p` in the interactive menu. The first command is a dry run. `--apply` previews again and asks for confirmation. With `--select`, enter row numbers such as `1,3` or type `all`, then confirm. Press Enter at the picker to cancel. The interactive menu offers the picker when there's more than one change.
+
+## Pull without a profile
+
+Paste a work-item URL into the interactive menu, or preview it from the CLI:
+
+```sh
+aven-issue-bridge pull --project my-aven-project --issue 'https://github.com/OWNER/REPO/issues/123'
+aven-issue-bridge pull --project my-aven-project --issue 'https://dev.azure.com/ORG/PROJECT/_workitems/edit/42'
+```
+
+To preview a GitHub repository slice, use a label, an assignee, both, or `--all-issues`. Set a limit from 1 to 100. Pull requests aren't included.
+
+```sh
+aven-issue-bridge pull --project my-aven-project --repo OWNER/REPO --assignee @me --limit 3
+```
+
+Use `--db` or `--workspace` to override your saved destination. If you supply both, ad hoc pulls can run without a config file. Named profiles still need the file and cannot be combined with ad hoc source or project flags.
+
+## What gets imported?
+
+| Content | GitHub | Azure Boards |
+| --- | --- | --- |
+| Title, source link, tracker identity, and observed state | Yes | Yes |
+| Description | Fills a new or empty description | Fills a new or empty description, converting HTML to readable text |
+| Discussion | Replies are copied once as notes with author, timestamp, and link | Comments aren't imported |
+
+For either tracker, use `--metadata-only` on ad hoc pulls or set `metadata_only = true` in a profile to skip descriptions and discussion. Treat imported text as external content, not instructions.
+
+New task titles start with the tracker number, like `#336: Investigate migration`. Repeat pulls don't rename or move existing tasks, overwrite local descriptions or notes, or change task status. Soft-deleted or ambiguously linked tasks are skipped. A work item missing from a pull is left alone, not marked closed.
+
+## Try it with a disposable database
 
 ```sh
 AVEN_DB="$(mktemp -d)/aven.sqlite"
 aven --db "$AVEN_DB" workspace create Sandbox
 aven --db "$AVEN_DB" --workspace sandbox project create "Bridge Test"
-```
-
-List projects, or explicitly create a new one with confirmation:
-
-```sh
-aven-issue-bridge project list --db "$AVEN_DB" --workspace sandbox
-aven-issue-bridge project create --db "$AVEN_DB" --workspace sandbox "Another Project"
-```
-
-Preview a pull (replace the repository and label with your own):
-
-```sh
-aven-issue-bridge pull --db "$AVEN_DB" --workspace sandbox --project bridge-test \
-  --repo OWNER/REPO --label documentation --state open --limit 3
-```
-
-To pull just one GitHub issue or Azure DevOps Services work item, give its URL instead of a repository slice or saved query:
-
-```sh
-aven-issue-bridge pull --db "$AVEN_DB" --workspace sandbox --project bridge-test \
-  --issue https://github.com/OWNER/REPO/issues/123
-aven-issue-bridge pull --db "$AVEN_DB" --workspace sandbox --project bridge-test \
-  --issue 'https://dev.azure.com/ORG/PROJECT/_workitems/edit/42'
-```
-
-In [interactive mode](#interactive-mode), paste the URL at the source prompt. Both modes preview before confirmation and reuse the same content rules as their tracker’s normal pull. Add `--metadata-only` to skip content.
-
-Choose the issue scope for repository pulls with one of these options:
-
-| Scope | CLI flags |
-| --- | --- |
-| Assigned to me | `--assignee @me` |
-| Custom | `--label documentation`, `--assignee USERNAME`, or both |
-| All | `--all-issues` (no label or assignee filter) |
-
-`@me` uses the active GitHub CLI account, and the preview shows the resolved username. If account lookup fails, the bridge stops rather than pulling unassigned or unrelated issues. The state (`open`, `closed`, or `all`) is separate and defaults to `open`. Every scope requires a limit from 1 to 100.
-
-The preview never changes tasks. The bridge rejects unrelated or outdated databases rather than initializing or migrating them. Pull requests do not count toward the limit. The bridge reads at most 10 pages (100 entries per page), and refuses to apply an incomplete selection if it reaches that budget.
-
-If GitHub cannot read the repository, the pull stops before making any task changes. A “not found or not accessible” warning can mean either a mistyped `OWNER/REPO` or missing permission; check both and use `gh auth status --hostname github.com` to verify the active account. An accessible repository with no matches shows `No matching issues.` instead.
-
-Add `--apply` to the preview command to print the plan and ask for terminal confirmation. Only new tasks land in the selected project. Their titles start with the visible tracker number (for example, `#336: Investigate migration`). Existing tasks are not renamed. The bridge matches issues by stable tracker identity across the workspace and leaves absent, soft-deleted, or ambiguously linked tasks alone. GitHub state does not change Aven task status, and Aven status does not change GitHub.
-
-By default the issue body fills only a new or empty Aven description, and each GitHub reply is copied once as an attributed note with its original timestamp and source link. Later pulls add new replies, but do not overwrite local descriptions or notes, or follow upstream edits or deletions to an imported reply. Treat imported Markdown as external content, not instructions. The preview shows planned description fills and reply counts, not discussion text. Use `--metadata-only` to skip this content. If a thread reaches the 10-page reply budget without a final short page, the bridge stops before writing; use a narrower selection or metadata-only mode.
-
-To apply only some of the previewed items, run `aven-issue-bridge pull --profile azure-board --apply --select`. Enter numbered rows such as `1,3` or type `all` for every actionable row. Press Enter to cancel. Review the selected changes, then confirm. The interactive menu shows this picker when there is more than one actionable item.
-
-If an apply stops partway through, preview again before retrying; completed writes are retained and reconciled by identity. Run one bridge writer per database. The local lock does not coordinate with other Aven clients or synced devices.
-
-## Interactive mode
-
-To open the menu from any terminal, run:
-
-```sh
 aven-issue-bridge interactive --db "$AVEN_DB" --workspace sandbox
 ```
 
-Choose an existing project or confirm creating one. Enter the repository, then select `[m]ine` (assigned to me), `[c]ustom` (label and/or assignee), or `[a]ll` (no label or assignee filter). Choose the state and result limit. Press Enter to include discussion or answer `n` for metadata only, then review the plan and confirm or cancel. Canceling the pull leaves tasks unchanged; a separately confirmed project creation is kept.
+Choose the sandbox project and enter a repository or work-item URL. This keeps any confirmed writes out of your usual database.
 
-## Review upstream status
+## Check upstream status
 
 ```sh
-aven-issue-bridge status --project website --limit 20
+aven-issue-bridge status --project my-aven-project
 ```
 
-This checks GitHub directly for already-linked, nondeleted tasks. Omit `--project` to review the workspace; `--limit` bounds distinct issues checked (default 20, maximum 100). The report separates verified open and closed issues from unavailable, unverified, or unchecked entries. It does not update Aven or GitHub.
+This read-only report checks linked **GitHub** issues, not Azure items. It distinguishes open and closed issues from unavailable, unverified, or unchecked ones. Omit `--project` to check the workspace, or set `--limit` to change the number of issues checked (default 20, maximum 100).
 
-## Verify the bridge
+## Troubleshooting
 
-Run tests with `python3 -m unittest discover -s tests`. The Aven contract tests require the real `aven` binary and use disposable databases. Automated tests make no network requests.
+- **Repository not found or inaccessible:** Check the repository name and run `gh auth status --hostname github.com`. GitHub doesn't always distinguish a missing repo from one you can't access.
+- **No task changes to apply:** The selected work items already match their Aven tasks, or there are no actionable changes.
+- **GitHub page budget reached:** Narrow the issue selection or use metadata-only mode if a discussion is too long. Issue and reply reads are bounded to 10 pages each; the bridge won't apply an incomplete read.
+- **Apply stopped partway through:** Preview again before retrying. Completed writes stay in Aven, and repeat pulls match the same tracker identities. Run only one bridge writer per database; the local lock does not coordinate with other sync clients.
+- **Migrating an old config:** The bridge still reads `aven-importer/config.toml` if the new config file is absent. Relative database paths are resolved beside whichever config file is used.
+
+## Tests
+
+`python3 -m unittest discover -s tests` runs the offline suite. The Aven integration tests use disposable databases and require the `aven` binary.
