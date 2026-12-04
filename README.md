@@ -4,7 +4,7 @@ Preview a small GitHub Issues or Azure Boards slice, then pull it into an explic
 
 ## Prerequisites
 
-Python 3.11+, an initialized Aven database on the current schema (tested with Aven 0.1.56), and `gh` authenticated to GitHub.com with access to read the source repository's issues. No Python packages or Herdr integration are required for the CLI. From the repo, run `./bridge.py`; it finds `python3` on your `PATH`.
+Python 3.11+, an initialized Aven database on the current schema (tested with Aven 0.1.56), and `gh` authenticated to GitHub.com with access to read the source repository's issues. No Python packages or Herdr integration are required for the CLI. The bridge uses `python3` from your `PATH`.
 
 ## Install the command (optional)
 
@@ -16,7 +16,7 @@ install -m 755 ./bridge.py "$HOME/.local/bin/aven-issue-bridge"
 aven-issue-bridge --help
 ```
 
-If the command is not found, add `$HOME/.local/bin` to your `PATH`. Rerun the install command after updating the repository. You can also skip installation and use `./bridge.py` in place of `aven-issue-bridge` when running from the repository root.
+If the command is not found, add `$HOME/.local/bin` to your `PATH`. Rerun the install command after updating the repository. The examples below use `aven-issue-bridge`. If you skip installation, substitute `./bridge.py` and run the commands from the repository root.
 
 ## Save your database and workspace
 
@@ -29,7 +29,7 @@ workspace = "my-workspace"
 
 If the new file is absent, the bridge still reads `aven-importer/config.toml` under the same config root. If both files exist, only the new one is used. To migrate, move the old config directory to `aven-issue-bridge` if that directory does not already exist. Keep any files referenced by relative paths in the same relative locations, or use absolute paths.
 
-Then run `./bridge.py interactive` from the repo, or `aven-issue-bridge interactive` if you've installed a copy on your `PATH`. The `db` value is a local file path. A relative path is resolved from the config file's directory, not the working directory. Override either setting with `--db` or `--workspace`; specifying both skips the config file. You still choose the destination project before pulling.
+Then run `aven-issue-bridge interactive`. The `db` value is a local file path. A relative path is resolved from the config file's directory, not the working directory. Override either setting with `--db` or `--workspace`; specifying both skips the config file. You still choose the destination project before pulling.
 
 ### Save a recurring pull
 
@@ -78,23 +78,23 @@ aven --db "$AVEN_DB" --workspace sandbox project create "Bridge Test"
 List projects, or explicitly create a new one with confirmation:
 
 ```sh
-./bridge.py project list --db "$AVEN_DB" --workspace sandbox
-./bridge.py project create --db "$AVEN_DB" --workspace sandbox "Another Project"
+aven-issue-bridge project list --db "$AVEN_DB" --workspace sandbox
+aven-issue-bridge project create --db "$AVEN_DB" --workspace sandbox "Another Project"
 ```
 
 Preview a pull (replace the repository and label with your own):
 
 ```sh
-./bridge.py pull --db "$AVEN_DB" --workspace sandbox --project bridge-test \
+aven-issue-bridge pull --db "$AVEN_DB" --workspace sandbox --project bridge-test \
   --repo OWNER/REPO --label documentation --state open --limit 3
 ```
 
 To pull just one GitHub issue or Azure DevOps Services work item, give its URL instead of a repository slice or saved query:
 
 ```sh
-./bridge.py pull --db "$AVEN_DB" --workspace sandbox --project bridge-test \
+aven-issue-bridge pull --db "$AVEN_DB" --workspace sandbox --project bridge-test \
   --issue https://github.com/OWNER/REPO/issues/123
-./bridge.py pull --db "$AVEN_DB" --workspace sandbox --project bridge-test \
+aven-issue-bridge pull --db "$AVEN_DB" --workspace sandbox --project bridge-test \
   --issue 'https://dev.azure.com/ORG/PROJECT/_workitems/edit/42'
 ```
 
@@ -127,7 +127,7 @@ If an apply stops partway through, preview again before retrying; completed writ
 In an ordinary Herdr terminal pane, run the same standalone script in menu mode:
 
 ```sh
-./bridge.py interactive --db "$AVEN_DB" --workspace sandbox
+aven-issue-bridge interactive --db "$AVEN_DB" --workspace sandbox
 ```
 
 Choose an existing project or confirm creating one. Enter the repository, then select `[m]ine` (assigned to me), `[c]ustom` (label and/or assignee), or `[a]ll` (no label or assignee filter). Choose the state and result limit. Press Enter to include discussion or answer `n` for metadata only, then review the plan and confirm or cancel. Canceling the pull leaves tasks unchanged; a separately confirmed project creation is kept. No Herdr plugin or Pi agent is needed to run the menu.
