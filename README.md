@@ -52,12 +52,13 @@ Use an absolute database path to avoid ambiguity. Relative database paths are re
 
 If the new file is absent, the bridge falls back to `aven-importer/config.toml` under the same config root. If both files exist, only the new one is used. To migrate, move the old config directory to `aven-issue-bridge` if that directory does not already exist.
 
-### Save a recurring pull
+### Save a GitHub pull profile
 
-Add a named profile to the same config file, below the top-level route settings:
+To reuse a GitHub repository and issue filters, add a named profile below the top-level settings in `config.toml`:
 
 ```toml
 [profiles.website-mine]
+provider = "github"
 repo = "OWNER/REPO"
 project = "website"
 assignee = "@me"
@@ -68,7 +69,7 @@ metadata_only = false
 
 Replace `website` with your existing Aven project key. You can set a `label`, an `assignee`, or both; use `all_issues = true` instead to omit both filters. Run `aven-issue-bridge pull --profile website-mine` to preview, or add `--apply` to preview and confirm. In [interactive mode](#interactive-mode), press `p` to choose a profile. With `pull --profile`, you can override `--db` or `--workspace`; use the profile itself to set the source, project, and filters.
 
-### Pull a saved Azure Boards query
+### Save an Azure Boards pull profile
 
 Azure profiles use Azure CLI with your Microsoft Entra sign-in (`az login --allow-no-subscriptions`). No token goes in the bridge config. Use a saved **Flat list of work items** in Azure DevOps Services, then add a profile:
 
