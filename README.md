@@ -6,6 +6,18 @@ Preview a small GitHub Issues or Azure Boards slice, then pull it into an explic
 
 Python 3.11+, an initialized Aven database on the current schema (tested with Aven 0.1.56), and `gh` authenticated to GitHub.com with access to read the source repository's issues. No Python packages or Herdr integration are required for the CLI. From the repo, run `./bridge.py`; it finds `python3` on your `PATH`.
 
+## Install the command (optional)
+
+From the repository root, copy `bridge.py` to a directory on your `PATH` under the name `aven-issue-bridge`:
+
+```sh
+mkdir -p "$HOME/.local/bin"
+install -m 755 ./bridge.py "$HOME/.local/bin/aven-issue-bridge"
+aven-issue-bridge --help
+```
+
+If the command is not found, add `$HOME/.local/bin` to your `PATH`. Rerun the install command after updating the repository. You can also skip installation and use `./bridge.py` in place of `aven-issue-bridge` when running from the repository root.
+
 ## Save your database and workspace
 
 Run `aven doctor` and note the **database path** and **active workspace**. Create `${XDG_CONFIG_HOME:-$HOME/.config}/aven-issue-bridge/config.toml` and replace both example values with your database path and workspace key:
@@ -80,8 +92,10 @@ Preview a pull (replace the repository and label with your own):
 To pull just one GitHub issue or Azure DevOps Services work item, give its URL instead of a repository slice or saved query:
 
 ```sh
-aven-issue-bridge pull --project website --issue https://github.com/OWNER/REPO/issues/123
-aven-issue-bridge pull --project my-aven-project --issue 'https://dev.azure.com/ORG/PROJECT/_workitems/edit/42'
+./bridge.py pull --db "$AVEN_DB" --workspace sandbox --project bridge-test \
+  --issue https://github.com/OWNER/REPO/issues/123
+./bridge.py pull --db "$AVEN_DB" --workspace sandbox --project bridge-test \
+  --issue 'https://dev.azure.com/ORG/PROJECT/_workitems/edit/42'
 ```
 
 In Herdr, paste the URL at the source prompt. Both modes preview before confirmation and reuse the same content rules as their tracker’s normal pull. Add `--metadata-only` to skip content.
