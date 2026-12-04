@@ -1,6 +1,12 @@
 # Aven issue bridge
 
-Preview a small GitHub Issues or Azure Boards slice, then pull it into an explicit Aven project. The upstream tracker owns team status; Aven keeps your local triage, notes, and handoffs. The bridge never writes to either tracker.
+Preview and selectively pull GitHub issues and Azure Boards work items into an Aven project.
+
+## Why
+
+I use Aven to keep track of what I'm working on, leave handoffs, and build up context for my coding agents. I record what I've tried, what I decided, and what's next on the task itself. A fresh agent session can run `aven context` and pick up where I left off.
+
+My team still tracks the shared work in GitHub or Azure Boards. I pull only the issues I need and keep a link back to each one for quick reference. I don't want to clutter shared issues with my working notes or agent handoffs, so the bridge is one-way: it reads from the tracker and writes only to Aven after I confirm. There's no full sync or write-back.
 
 ## Prerequisites
 
