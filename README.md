@@ -10,7 +10,11 @@ My team still tracks the shared work in GitHub or Azure Boards. I pull only the 
 
 ## Prerequisites
 
-Python 3.11+, an initialized Aven database on the current schema (tested with Aven 0.1.56), and `gh` authenticated to GitHub.com with access to read the source repository's issues. No Python packages or Herdr integration are required for the CLI. The bridge uses `python3` from your `PATH`.
+- **Always:** Python 3.11+ (`python3` on your `PATH`) and Aven with an initialized database on the current schema (tested with Aven 0.1.56).
+- **GitHub:** GitHub CLI (`gh`), signed in with read access to the source repository's issues.
+- **Azure Boards:** Azure CLI (`az`), signed in with read access to the Azure DevOps Services project and saved query or work item. The bridge uses `az rest`, so the `azure-devops` extension is not required.
+
+Install only the tracker CLI you use. No extra Python packages or Herdr integration are required.
 
 ## Install the command (optional)
 
@@ -24,18 +28,29 @@ aven-issue-bridge --help
 
 If the command is not found, add `$HOME/.local/bin` to your `PATH`. Rerun the install command after updating the repository. The examples below use `aven-issue-bridge`. If you skip installation, substitute `./bridge.py` and run the commands from the repository root.
 
-## Save your database and workspace
+## Configure your Aven destination (optional)
 
-Run `aven doctor` and note the **database path** and **active workspace**. Create `${XDG_CONFIG_HOME:-$HOME/.config}/aven-issue-bridge/config.toml` and replace both example values with your database path and workspace key:
+Save your database and workspace once so you don't have to pass `--db` and `--workspace` every time. The bridge looks for `~/.config/aven-issue-bridge/config.toml` automatically, regardless of where you run it. If you have set an absolute `XDG_CONFIG_HOME`, it uses that directory instead of `~/.config`.
 
-```toml
-db = "/path/to/aven/db.sqlite"
-workspace = "my-workspace"
-```
+1. Run `aven doctor` and note the **database path** and **active workspace**. Use the workspace key shown in parentheses, not the display name.
+2. Create the config directory:
 
-If the new file is absent, the bridge still reads `aven-importer/config.toml` under the same config root. If both files exist, only the new one is used. To migrate, move the old config directory to `aven-issue-bridge` if that directory does not already exist. Keep any files referenced by relative paths in the same relative locations, or use absolute paths.
+   ```sh
+   mkdir -p "${XDG_CONFIG_HOME:-$HOME/.config}/aven-issue-bridge"
+   ```
 
-Then run `aven-issue-bridge interactive`. The `db` value is a local file path. A relative path is resolved from the config file's directory, not the working directory. Override either setting with `--db` or `--workspace`; specifying both skips the config file. You still choose the destination project before pulling.
+3. Open or create `config.toml` in that directory. Put these settings at the top of the file, before any `[profiles.*]` sections, and replace both example values:
+
+   ```toml
+   db = "/path/to/aven/db.sqlite"
+   workspace = "my-workspace"
+   ```
+
+4. Run `aven-issue-bridge project list` to check the destination without writing anything. Then try `aven-issue-bridge interactive` and choose a project.
+
+Use an absolute database path to avoid ambiguity. Relative database paths are resolved from the config file's directory. The route flags override saved values; ad hoc pulls can use both flags to run without a config file. Named profiles still need the file. Keep credentials out of it; the tracker CLIs handle sign-in.
+
+If the new file is absent, the bridge falls back to `aven-importer/config.toml` under the same config root. If both files exist, only the new one is used. To migrate, move the old config directory to `aven-issue-bridge` if that directory does not already exist.
 
 ### Save a recurring pull
 
