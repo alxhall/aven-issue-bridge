@@ -497,6 +497,7 @@ class GitHub:
 AZURE_RESOURCE = "499b84ac-1321-427f-aa17-267ca6975798"
 AZURE_SLUG = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]*")
 AZURE_GUID = re.compile(r"[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}", re.IGNORECASE)
+AZURE_IDENTITY = re.compile(rf"azure:dev\.azure\.com:{AZURE_GUID.pattern}:([1-9][0-9]{{0,9}})")
 AZURE_WORK_ITEM_URL = re.compile(
     rf"https://dev\.azure\.com/({AZURE_SLUG.pattern})/([^/?#]+)/_workitems/edit/([1-9][0-9]{{0,9}})/?",
     re.IGNORECASE | re.ASCII,
@@ -983,14 +984,17 @@ def pull(aven, project, source, *, apply=False, confirm=None, picker=None, ask=i
         print("Pull canceled.")
 
 
-def first_valid_issue_url(tasks):
+def first_status_source(tasks, azure_item_id):
     for task in tasks:
-        url = task.metadata.get("tracker.url")
+        url = task.metadata.get("tracker.url", "")
         try:
-            issue_endpoint(url)
+            if azure_item_id is None:
+                return SingleIssue(url, metadata_only=True)
+            source = single_issue_source(url, metadata_only=True)
+            if isinstance(source, AzureWorkItem) and str(source.item_id) == azure_item_id:
+                return source
         except BridgeError:
             continue
-        return url
     return None
 
 
@@ -1000,43 +1004,51 @@ def review_status(aven, project, limit):
     groups = {}
     for task in aven.inventory():
         identity = task.metadata[IDENTITY]
-        match = GITHUB_IDENTITY.fullmatch(identity)
+        match = GITHUB_IDENTITY.fullmatch(identity) or AZURE_IDENTITY.fullmatch(identity)
         if not task.deleted and match and (project is None or task.project == project):
-            groups.setdefault(match[1], []).append(task)
+            groups.setdefault((len(match[1]), match[1], identity), []).append(task)
 
     print(f"Database: {display(aven.db)}")
     scope = display(project) if project is not None else "all projects"
-    print(f"Status scope: {display(aven.workspace)} / {scope} | limit: {limit} distinct issues")
+    print(f"Status scope: {display(aven.workspace)} / {scope} | limit: {limit} distinct upstream items")
     if not groups:
-        print("No linked GitHub issues in this scope.")
+        print("No linked GitHub issues or Azure Boards work items in this scope.")
         return
 
-    report = {state: [] for state in ("Closed", "Open", "Unavailable", "Unverified", "Unchecked")}
-    for index, key in enumerate(sorted(groups, key=lambda id_: (len(id_), id_))):
+    report = {state: [] for state in ("Closed", "Open", "Azure Boards", "Unavailable", "Unverified", "Unchecked")}
+    for index, key in enumerate(sorted(groups)):
+        _, number, identity = key
         tasks = groups[key]
-        url = first_valid_issue_url(tasks)
-        link = url or "no valid GitHub issue link"
+        azure = identity.startswith("azure:")
+        source = first_status_source(tasks, number if azure else None)
+        link = source.url if source else ("no valid Azure work item link" if azure else "no valid GitHub issue link")
         refs = display(", ".join(task.ref for task in tasks))
         entry = f"{link} -> {refs}"
         if index >= limit:
             report["Unchecked"].append(entry)
-        elif url is None:
+        elif source is None:
             report["Unverified"].append(entry)
         else:
             try:
-                issue = read_github_issue(url, metadata_only=True)
+                if azure:
+                    (issue,) = source.fetch()
+                else:
+                    issue = read_github_issue(source.url, metadata_only=True)
             except BridgeError as exc:
                 report["Unavailable"].append(f"{entry} ({display(exc)})")
                 continue
-            if issue.identity != tasks[0].metadata[IDENTITY]:
+            if issue.identity != identity:
                 report["Unverified"].append(f"{entry} (tracker identity does not match)")
+            elif azure:
+                report["Azure Boards"].append(f"{issue.state}: {issue.url} -> {refs}")
             else:
                 report[issue.state.capitalize()].append(f"{issue.url} -> {refs}")
 
     for state, entries in report.items():
         for entry in entries:
             print(f"{state}: {entry}")
-    print("Summary: " + ", ".join(f"{len(entries)} {state.lower()}" for state, entries in report.items()))
+    print("Summary: " + ", ".join(f"{len(entries)} {'verified Azure' if state == 'Azure Boards' else state.lower()}"
+                                 for state, entries in report.items()))
 
 
 def terminal_confirm(prompt):
@@ -1270,9 +1282,9 @@ def parser():
     pull_command.add_argument("--metadata-only", action="store_true", help="Skip descriptions and discussion")
     pull_command.add_argument("--apply", action="store_true", help="Apply after preview and terminal confirmation")
     pull_command.add_argument("--select", action="store_true", help="Choose which previewed items to apply (requires --apply)")
-    status_command = command.add_parser("status", parents=[route], help="Read upstream status for linked issues")
+    status_command = command.add_parser("status", parents=[route], help="Check linked GitHub and Azure Boards states")
     status_command.add_argument("--project", help="Only report tasks in this Aven project")
-    status_command.add_argument("--limit", type=int, default=20, help="Maximum distinct issues (1–100; default: 20)")
+    status_command.add_argument("--limit", type=int, default=20, help="Maximum distinct upstream items (1–100; default: 20)")
     command.add_parser("interactive", parents=[route], help="Run the interactive terminal menu")
     return cli
 

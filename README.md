@@ -139,7 +139,9 @@ Choose the sandbox project and enter a repository or work-item URL. This keeps a
 aven-issue-bridge status --project my-aven-project
 ```
 
-This read-only report checks linked **GitHub** issues, not Azure items. It distinguishes open and closed issues from unavailable, unverified, or unchecked ones. Omit `--project` to check the workspace, or set `--limit` to change the number of issues checked (default 20, maximum 100).
+Check the current state of work already linked to Aven. GitHub issues show as Open or Closed. Azure Boards work items show their actual workflow state, such as `Resolved` or `Ready for Review`. The report lists unavailable, unverified, and unchecked items separately. It doesn't import discussion or update either system.
+
+Omit `--project` to check the whole workspace. `--limit` applies across both trackers (default 20, maximum 100 distinct items).
 
 ## Troubleshooting
 
